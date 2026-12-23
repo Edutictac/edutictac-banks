@@ -182,3 +182,85 @@ def test_import_asset_returns_credit_and_title(net):
     with pytest.raises(BankError):
         banks.credit_of("openverse", "no-es-uuid")
     assert "Iconify" in banks.credit_of("icons", "lucide:home")
+
+
+def symbol(identifier, text, picto=6135, symbolset=13, host="globalsymbols.com"):
+    return {"id": identifier, "text": text, "picto": {"id": picto, "symbolset_id": symbolset, "native_format": "svg",
+                                                     "image_url": f"https://{host}/uploads/{picto}.svg"}}
+
+
+def test_mulberry_search_dedupes_and_ignores_other_sets_and_hosts(net):
+    routes, calls = net
+    routes["https://globalsymbols.com/api/v1/labels/search"] = j([
+        symbol(1, "Bien comer", 9), symbol(2, "comer , para", 10), symbol(3, "comer , para", 10),
+        symbol(6, "recomer", 13), symbol(4, "comer", 11, symbolset=81), symbol(5, "comer", 12, host="evil.example")])
+    items = Banks().search("mulberry", "comer", "es")["items"]
+    assert [(item["id"], item["title"]) for item in items] == [(2, "Comer"), (1, "Bien comer")]
+    assert items[0]["license"] == "CC BY-SA 4.0" and "Steve Lee" in items[0]["credit"]
+    assert "language=spa" in calls[0]
+
+
+def test_mulberry_valencian_word_falls_back_to_english(net):
+    routes, _ = net
+    routes["https://globalsymbols.com/api/v1/labels/search"] = lambda request: j(
+        [symbol(8, "Scissors", 20)] if request.url.params["language"] == "eng" and request.url.params["query"] == "scissors" else [])
+    assert [(item["id"], item["title"]) for item in Banks().search("mulberry", "tisores", "va")["items"]] == [(8, "Tisores")]
+    assert Banks().search("mulberry", "paraulainventada", "va")["items"] == []
+
+
+def test_mulberry_image_is_flattened_and_sanitized(net):
+    routes, _ = net
+    base = "https://globalsymbols.com/api/v1/labels/"
+    svg = "https://globalsymbols.com/uploads/"
+    routes[base + "1"] = j(symbol(1, "Agua", 101))
+    routes[svg + "101"] = httpx.Response(200, content=(
+        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" overflow="visible"><style>.a{fill:#fff}.a,.b{stroke:#000}</style>'
+        b'<path class="a" d="M0 0h9"/><path class="b" fill="none" d="M1 1h9"/></svg>'))
+    data, kind = Banks().image("mulberry", "1", 300)
+    assert kind == "image/svg+xml" and b"class" not in data and b"<style" not in data
+    assert b'fill="#fff"' in data and data.count(b'stroke="#000"') == 2
+    for number, bad in enumerate((b"<script>alert(1)</script>", b"<style>@import url(https://x.example)</style>",
+                                  b"<style>.a{fill:url(https://x.example/a)}</style><path class='a' d='M0 0'/>",
+                                  b"<path onload='x()' d='M0 0'/>"), 2):
+        routes[base + str(number)] = j(symbol(number, "x", 100 + number))
+        routes[svg + str(100 + number)] = httpx.Response(200, content=b'<svg xmlns="http://www.w3.org/2000/svg">' + bad + b"</svg>")
+        with pytest.raises(BankError):
+            Banks().image("mulberry", str(number), 300)
+
+
+def photo(code, number=5, host="inaturalist-open-data.s3.amazonaws.com"):
+    return {"id": number, "license_code": code, "url": f"https://{host}/photos/{number}/square.jpg",
+            "attribution": "(c) Ana Pi, some rights reserved (CC BY)"}
+
+
+def test_inaturalist_prefers_exact_common_names_and_free_photos(net):
+    routes, calls = net
+    routes["https://api.inaturalist.org/v1/taxa/autocomplete"] = j({"results": [
+        {"id": 43584, "name": "Homo sapiens", "matched_term": "gat"}, {"id": 9, "name": "Accipiter", "matched_term": "gat"},
+        {"id": 1, "name": "Felis catus", "matched_term": "Gat", "preferred_common_name": "Gat",
+         "observations_count": 5000},
+        {"id": 2, "name": "Scyliorhinus", "matched_term": "Peix gat"}, {"id": 3, "name": "Ulex", "matched_term": "Gatosa"}]})
+    routes["https://api.inaturalist.org/v2/observations?"] = j({"results": [
+        {"id": 70, "place_guess": "Casa meua", "taxon": {"name": "Felis catus", "preferred_common_name": "gat"},
+         "photos": [photo("cc-by-nc", 4), photo("cc-by", 5)]},
+        {"id": 71, "photos": [photo(None)]}, {"id": 72, "photos": [photo("cc0", 6, "evil.example")]}]})
+    banks = Banks()
+    items = banks.search("inaturalist", "gat", "va")["items"]
+    assert [(item["id"], item["title"], item["license"]) for item in items] == [(70, "Gat", "CC BY 4.0")]
+    assert items[0]["credit"] == "Ana Pi · CC BY 4.0 · iNaturalist · https://www.inaturalist.org/observations/70"
+    query = httpx.URL(calls[-1]).params
+    assert query["taxon_id"] == "1" and query["without_taxon_id"] == "43584" and query["locale"] == "ca"
+    assert "Casa meua" not in str(banks.cache)
+    routes["https://inaturalist-open-data.s3.amazonaws.com/photos/5/large.jpg"] = httpx.Response(200, content=JPEG)
+    assert banks.import_asset("inaturalist", 70)[:2] == (JPEG, "image/jpeg")
+
+
+def test_inaturalist_rejects_people_and_unlicensed_photos_by_id(net):
+    routes, _ = net
+    url = "https://api.inaturalist.org/v2/observations/"
+    routes[url + "80"] = j({"results": [{"id": 80, "taxon": {"id": 43584}, "photos": [photo("cc0")]}]})
+    routes[url + "81"] = j({"results": [{"id": 81, "taxon": {"id": 1}, "photos": [photo("cc-by-nc")]}]})
+    for identifier, status in (("80", 404), ("81", 404), ("../x", 422)):
+        with pytest.raises(BankError) as error:
+            Banks().image("inaturalist", identifier, 500)
+        assert error.value.status == status

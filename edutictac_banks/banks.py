@@ -1,4 +1,4 @@
-"""Bancos de recursos libres (MIT): ARASAAC, Wikimedia Commons, The Met, Openverse (imágenes y sonidos) e Iconify (iconos).
+"""Bancos de recursos libres (MIT): ARASAAC, Mulberry, iNaturalist, Wikimedia Commons, The Met, Openverse (imágenes y sonidos) e Iconify (iconos).
 
 Los motores buscan y descargan **desde el servidor**; el navegador nunca contacta con el proveedor. Los resultados
 llevan URLs bajo el prefijo que cada aplicación configure (`image_prefix`, `sound_prefix`)."""
@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit
 from .errors import BankError
 from .net import MAX_CONTENT, get_json, safe_get
 from .sniff import image_type, sniff_sound
-from .svg import MAX_SVG, sanitize_svg
+from .svg import MAX_SVG, flatten_svg, sanitize_svg
 from .text import NON_FREE, UUID, clean_query, fold, language, plain
 
 ARASAAC, WIKIMEDIA, MET, OPENVERSE = "arasaac", "wikimedia", "met", "openverse"
@@ -37,6 +37,25 @@ MET_SEARCH_API = "https://collectionapi.metmuseum.org/public/collection/v1.1/sea
 MET_LICENSE = "CC0 1.0 (dominio público)"
 MET_LICENSE_URL = "https://creativecommons.org/publicdomain/zero/1.0/"
 
+MULBERRY, INATURALIST = "mulberry", "inaturalist"
+SYMBOLS_API = "https://globalsymbols.com/api/v1/labels"
+MULBERRY_SET = 13  # identificador de Mulberry en Global Symbols
+MULBERRY_SOURCE = "https://globalsymbols.com/symbolsets/mulberry/symbols/{picto}"
+MULBERRY_LICENSE = "CC BY-SA 4.0"
+MULBERRY_LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
+MULBERRY_CREDIT = "Mulberry Symbols · Steve Lee · CC BY-SA 4.0 · Global Symbols"
+INATURALIST_API = "https://api.inaturalist.org/v1"
+INATURALIST_API_2 = "https://api.inaturalist.org/v2"
+INATURALIST_FIELDS = ("(id:!t,taxon:(id:!t,name:!t,preferred_common_name:!t,ancestor_ids:!t),"
+                      "photos:(id:!t,license_code:!t,url:!t,attribution:!t))")  # la respuesta completa pesa varios MB
+INATURALIST_SOURCE = "https://www.inaturalist.org/observations/{identifier}"
+INATURALIST_LICENSES = {"cc0": ("CC0 1.0", "https://creativecommons.org/publicdomain/zero/1.0/"),
+                        "cc-by": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
+                        "cc-by-sa": ("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/")}
+INATURALIST_PHOTO = re.compile(r"^(https://(?:inaturalist-open-data\.s3\.amazonaws\.com|static\.inaturalist\.org)/photos/\d+/)"
+                               r"\w+(\.(?:jpe?g|png))(?:\?\d*)?$", re.I)
+HUMANS = 43584  # Homo sapiens: nunca fotos de personas
+
 ICONS, OPENVERSE_AUDIO = "icons", "openverse-audio"
 ICONIFY_API = "https://api.iconify.design"
 MAX_SOUND = 2 * 1024 * 1024
@@ -60,6 +79,10 @@ ICON_SETS = {
 PROVIDERS = [
     {"id": ARASAAC, "name": "ARASAAC", "license": ARASAAC_LICENSE, "license_url": ARASAAC_LICENSE_URL,
      "commercial_use": False},
+    {"id": MULBERRY, "name": "Mulberry", "license": MULBERRY_LICENSE, "license_url": MULBERRY_LICENSE_URL,
+     "commercial_use": True},
+    {"id": INATURALIST, "name": "iNaturalist", "license": "CC0, CC BY y CC BY-SA",
+     "license_url": "https://www.inaturalist.org/pages/terms", "commercial_use": True},
     {"id": WIKIMEDIA, "name": "Wikimedia Commons", "license": "Licencias libres",
      "license_url": WIKIMEDIA_LICENSE_URL, "commercial_use": True},
     {"id": MET, "name": "The Met", "license": MET_LICENSE, "license_url": MET_LICENSE_URL, "commercial_use": True},
@@ -162,6 +185,7 @@ class Banks:
             return self.search_sounds(text, language(lang), max_seconds)
         method = {ARASAAC: self.search_arasaac, WIKIMEDIA: self.search_wikimedia, MET: self.search_met,
                   OPENVERSE: self.search_openverse, ICONS: self.search_icons,
+                  MULBERRY: self.search_mulberry, INATURALIST: self.search_inaturalist,
                   OPENVERSE_AUDIO: self.search_sounds}.get(provider)
         if method is None:
             raise BankError(422, "bank_provider")
@@ -174,12 +198,16 @@ class Banks:
                 raise BankError(404, "bank_not_found")  # els sons no tenen miniatura
             return self.sound(str(identifier))
         fetch = {ARASAAC: self.arasaac_urls, WIKIMEDIA: self.wikimedia_urls, MET: self.met_urls,
-                 OPENVERSE: self.openverse_urls, ICONS: self.icon_urls}.get(provider)
+                 OPENVERSE: self.openverse_urls, ICONS: self.icon_urls,
+                 MULBERRY: self.mulberry_urls, INATURALIST: self.inaturalist_urls}.get(provider)
         if fetch is None:
             raise BankError(422, "bank_provider")
         last = BankError(502, "bank_unavailable")
         for url in fetch(str(identifier), size):
             try:
+                if provider == MULBERRY:
+                    _, data = safe_get(url, limit=MAX_SVG, allow=self.symbols_host_ok)
+                    return sanitize_svg(flatten_svg(data)), "image/svg+xml"
                 if provider == ICONS:
                     _, data = safe_get(url, limit=MAX_SVG)
                     return sanitize_svg(data), "image/svg+xml"
@@ -236,6 +264,138 @@ class Banks:
         if not identifier.isdigit() or not 0 < int(identifier) <= 10_000_000:
             raise BankError(422, "bank_invalid_id")
         yield f"{ARASAAC_STATIC}/{int(identifier)}/{int(identifier)}_{300 if size <= 300 else 500}.png"
+
+    # --- Mulberry (Global Symbols) ---
+    @staticmethod
+    def symbols_host_ok(url) -> bool:
+        parts = urlsplit(str(url or ""))
+        return parts.scheme == "https" and (parts.hostname or "").lower() == "globalsymbols.com"
+
+    def mulberry_usable(self, row) -> bool:
+        picto = row.get("picto") if isinstance(row, dict) else None
+        return (isinstance(picto, dict) and picto.get("symbolset_id") == MULBERRY_SET and str(row.get("id") or "").isdigit()
+                and str(picto.get("id") or "").isdigit() and picto.get("native_format") == "svg"
+                and self.symbols_host_ok(picto.get("image_url")))
+
+    def mulberry_labels(self, text: str, code: str) -> list[dict]:
+        rows = get_json(f"{SYMBOLS_API}/search", {"query": text, "language": code, "language_iso_format": "639-3",
+                                                  "symbolset": MULBERRY, "limit": MAX_RESULTS})
+        return [row for row in rows if self.mulberry_usable(row)] if isinstance(rows, list) else []
+
+    def search_mulberry(self, text: str, lang: str) -> dict:
+        """Mulberry no está etiquetado en valenciano: se prueba en castellano y, si no hay nada, con el término inglés."""
+        found: dict[int, tuple[dict, str]] = {}
+
+        def collect(word: str, code: str) -> None:
+            for row in self.mulberry_labels(word, code):
+                title = re.sub(r"\s*,\s*(?:a|para|to)$", "", plain(row.get("text")), flags=re.I) or text
+                if re.search(rf"\b{re.escape(fold(word))}", fold(title)):  # «gos» no es «fuegos»
+                    found.setdefault(row["picto"]["id"], (row, text.capitalize() if fold(title) == fold(word) else title))
+
+        collect(text, "eng" if lang == "en" else "spa")
+        if not found and lang != "en" and fold(text) in icon_terms():
+            for word in english_terms(text):
+                collect(word, "eng")
+        items = []
+        ordered = sorted(found.values(), key=lambda pair: (fold(pair[1]) != fold(text), not fold(pair[1]).startswith(fold(text))))
+        for row, title in ordered[:MAX_RESULTS]:
+            self.remember(MULBERRY, str(row["id"]), row)
+            items.append(self.item(MULBERRY, row["id"], title, [title], MULBERRY_LICENSE, MULBERRY_LICENSE_URL,
+                                   MULBERRY_SOURCE.format(picto=row["picto"]["id"]), MULBERRY_CREDIT, self.icon_media_type))
+        return self.envelope(MULBERRY, items)
+
+    def mulberry_row(self, identifier: str) -> dict:
+        if not identifier.isdigit() or not 0 < int(identifier) <= 100_000_000:
+            raise BankError(422, "bank_invalid_id")
+        row = self.recall(MULBERRY, identifier)
+        if row is None:
+            row = get_json(f"{SYMBOLS_API}/{int(identifier)}")
+            if not self.mulberry_usable(row):
+                raise BankError(404, "bank_not_found")
+            self.remember(MULBERRY, identifier, row)
+        return row
+
+    def mulberry_urls(self, identifier: str, size: int):
+        return [self.mulberry_row(identifier)["picto"]["image_url"]]
+
+    # --- iNaturalist (fotografías de seres vivos) ---
+    @staticmethod
+    def inaturalist_photo(row) -> dict | None:
+        """La primera foto con licencia admitida de la observación (cada foto lleva la suya)."""
+        for photo in (row.get("photos") or []) if isinstance(row, dict) else []:
+            if (isinstance(photo, dict) and str(photo.get("license_code") or "").lower() in INATURALIST_LICENSES
+                    and INATURALIST_PHOTO.match(str(photo.get("url") or ""))):
+                return photo
+        return None
+
+    def inaturalist_credit(self, row: dict) -> str:
+        photo = self.inaturalist_photo(row) or {}
+        licence = INATURALIST_LICENSES[str(photo["license_code"]).lower()][0]
+        author = re.sub(r"^\(c\)\s*|,\s*(?:some|no) rights reserved.*$", "", plain(photo.get("attribution")), flags=re.I)
+        author = "" if author.lower().startswith("no rights") else author
+        return f"{author or 'iNaturalist'} · {licence} · iNaturalist · {INATURALIST_SOURCE.format(identifier=row['id'])}"[:300]
+
+    def inaturalist_taxa(self, text: str, lang: str) -> list[int]:
+        """Especies cuyo nombre común es la palabra buscada; si no hay, las que la contienen como palabra entera."""
+        data = get_json(f"{INATURALIST_API}/taxa/autocomplete", {"q": text, "locale": lang, "per_page": 20, "is_active": "true"})
+        preferred, exact, partial, common = [], [], [], False
+        for row in (data.get("results") or []) if isinstance(data, dict) else []:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), int) or row["id"] == HUMANS:
+                continue
+            names = [fold(str(row.get(key) or "")) for key in ("matched_term", "preferred_common_name", "name")]
+            if fold(text) == names[1]:  # el nombre en el idioma pedido; `matched_term` puede ser de cualquier otro
+                preferred.append(row["id"])
+                common = common or int(row.get("observations_count") or 0) >= 1000
+            elif fold(text) in names:
+                exact.append(row["id"])
+            elif any(re.search(rf"\b{re.escape(fold(text))}\b", name) for name in names):
+                partial.append(row["id"])
+        # Un nombre preferido casi sin observaciones («mariposa») se completa con las demás coincidencias exactas.
+        return ((preferred if common else preferred + exact) or partial)[:3]
+
+    def search_inaturalist(self, text: str, lang: str) -> dict:
+        taxa = self.inaturalist_taxa(text, lang)
+        if not taxa and lang == "ca":
+            taxa = self.inaturalist_taxa(text, "es")
+        if not taxa:
+            return self.envelope(INATURALIST, [])
+        data = get_json(f"{INATURALIST_API_2}/observations", {
+            "fields": INATURALIST_FIELDS,
+            "taxon_id": ",".join(map(str, taxa)), "without_taxon_id": HUMANS, "photo_license": ",".join(INATURALIST_LICENSES),
+            "quality_grade": "research,needs_id", "order_by": "votes", "per_page": 24, "locale": lang})
+        items = []
+        for row in (data.get("results") or []) if isinstance(data, dict) else []:
+            photo = self.inaturalist_photo(row)
+            if photo is None or not str(row.get("id") or "").isdigit():
+                continue
+            taxon = row.get("taxon") if isinstance(row.get("taxon"), dict) else {}
+            kept = {"id": row["id"], "photos": [photo]}  # sin lugar, fecha ni observador
+            self.remember(INATURALIST, str(row["id"]), kept)
+            scientific, common = plain(taxon.get("name")), plain(taxon.get("preferred_common_name"))
+            licence, licence_url = INATURALIST_LICENSES[str(photo["license_code"]).lower()]
+            items.append(self.item(INATURALIST, row["id"], (common or scientific or text).capitalize(),
+                                   [value for value in (common, scientific) if value], licence, licence_url,
+                                   INATURALIST_SOURCE.format(identifier=row["id"]), self.inaturalist_credit(kept), "image/jpeg"))
+        return self.envelope(INATURALIST, items)
+
+    def inaturalist_row(self, identifier: str) -> dict:
+        if not identifier.isdigit() or not 0 < int(identifier) <= 100_000_000_000:
+            raise BankError(422, "bank_invalid_id")
+        row = self.recall(INATURALIST, identifier)
+        if row is None:
+            data = get_json(f"{INATURALIST_API_2}/observations/{int(identifier)}", {"fields": INATURALIST_FIELDS})
+            found = (data.get("results") or [None])[0] if isinstance(data, dict) else None
+            photo = self.inaturalist_photo(found)
+            taxon = (found or {}).get("taxon") or {}
+            if photo is None or HUMANS in (taxon.get("ancestor_ids") or []) or taxon.get("id") == HUMANS:
+                raise BankError(404, "bank_not_found")
+            row = {"id": int(identifier), "photos": [photo]}
+            self.remember(INATURALIST, identifier, row)
+        return row
+
+    def inaturalist_urls(self, identifier: str, size: int):
+        base, extension = INATURALIST_PHOTO.match(self.inaturalist_photo(self.inaturalist_row(identifier))["url"]).groups()
+        return [f"{base}{name}{extension}" for name in (("small",) if size <= 300 else ("large", "medium"))]
 
     # --- Wikimedia Commons ---
     def wikimedia_info(self, params: dict) -> dict:
@@ -440,6 +600,11 @@ class Banks:
             if not identifier.isdigit() or not 0 < int(identifier) <= 10_000_000:
                 raise BankError(422, "bank_invalid_id")
             return f"{ARASAAC_CREDIT} · {ARASAAC_SOURCE.format(identifier=int(identifier))}"[:300]
+        if provider == MULBERRY:
+            self.mulberry_row(identifier)
+            return MULBERRY_CREDIT
+        if provider == INATURALIST:
+            return self.inaturalist_credit(self.inaturalist_row(identifier))
         if provider == ICONS:
             match = ICON_ID.match(identifier)
             if not match or match.group("prefix") not in ICON_SETS:
