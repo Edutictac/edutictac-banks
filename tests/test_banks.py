@@ -37,6 +37,15 @@ def test_prefixes_and_native_ids(net):
     assert items[0]["content_url"] == "/api/assets/v1/banks/arasaac/7/content"
 
 
+def test_arasaac_topics_tell_the_senses_of_a_word_apart(net):
+    routes, _ = net
+    routes["https://api.arasaac.org/api/pictograms/es/search/rat"] = j([
+        {"_id": 1, "keywords": [{"keyword": "ratón"}], "categories": ["hardware"], "tags": ["computing", "hardware", 5, ""]},
+        {"_id": 2, "keywords": [], "categories": "mammal", "tags": None}])
+    items = Banks().search("arasaac", "rat", "es")["items"]
+    assert [item["topics"] for item in items] == [["hardware", "computing"], []]
+
+
 def test_image_signature_and_size(net):
     routes, _ = net
     banks = Banks()

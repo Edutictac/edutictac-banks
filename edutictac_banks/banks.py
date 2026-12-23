@@ -262,9 +262,16 @@ class Banks:
                 if word and word not in words:
                     words.append(word)
             source = ARASAAC_SOURCE.format(identifier=identifier)
-            items.append(self.item(ARASAAC, identifier, words[0] if words else text, words, ARASAAC_LICENSE,
-                                   ARASAAC_LICENSE_URL, source, f"{ARASAAC_CREDIT} · {source}", "image/png"))
+            item = self.item(ARASAAC, identifier, words[0] if words else text, words, ARASAAC_LICENSE,
+                             ARASAAC_LICENSE_URL, source, f"{ARASAAC_CREDIT} · {source}", "image/png")
+            items.append({**item, "topics": self.arasaac_topics(row)})
         return self.envelope(ARASAAC, items)
+
+    @staticmethod
+    def arasaac_topics(row: dict) -> list[str]:
+        """Temas del pictograma (en inglés), para distinguir los sentidos de una palabra: «ratón» es `mammal` o `hardware`."""
+        found = [value for key in ("categories", "tags") for value in (row.get(key) if isinstance(row.get(key), list) else [])]
+        return list(dict.fromkeys(str(value)[:60] for value in found if isinstance(value, str) and value))[:24]
 
     @staticmethod
     def arasaac_urls(identifier: str, size: int):

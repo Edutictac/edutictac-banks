@@ -1,6 +1,6 @@
 [project]
 name = "edutictac-banks"
-version = "0.3.1"
+version = "0.3.2"
 description = "Motores compartidos de bancos de recursos libres (imágenes, iconos y sonidos) para EduTicTac"
 requires-python = ">=3.11"
 license = {text = "MIT"}
