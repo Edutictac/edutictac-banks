@@ -10,4 +10,4 @@ from .text import fold, language, plain
 __all__ = ["ARASAAC", "ICONS", "INATURALIST", "MET", "MULBERRY", "OPENVERSE", "OPENVERSE_AUDIO", "PROVIDERS", "WIKIMEDIA", "Banks", "BankError",
            "check_url", "english_terms", "fold", "get_json", "icon_terms", "image_type", "language", "plain",
            "safe_get", "sanitize_svg", "sniff_sound", "sound_host_ok"]
-__version__ = "0.3.0"
+__version__ = "0.3.1"

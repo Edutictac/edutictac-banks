@@ -54,6 +54,13 @@ INATURALIST_LICENSES = {"cc0": ("CC0 1.0", "https://creativecommons.org/publicdo
                         "cc-by-sa": ("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/")}
 INATURALIST_PHOTO = re.compile(r"^(https://(?:inaturalist-open-data\.s3\.amazonaws\.com|static\.inaturalist\.org)/photos/\d+/)"
                                r"\w+(\.(?:jpe?g|png))(?:\?\d*)?$", re.I)
+INATURALIST_REFERENCE = re.compile(r"^t(\d{1,9})-(\d{1,12})$")
+INATURALIST_TAXON_FIELDS = "(id:!t,taxon_photos:(photo:(id:!t,license_code:!t,url:!t,attribution:!t)))"
+INATURALIST_RESULTS = 24
+# Anotaciones de iNaturalist: 12 = floración y fruto (13 flores, 14 frutos); 17 = vivo o muerto (18 vivo).
+INATURALIST_PLANT = {"term_id": 12, "term_value_id": "13,14"}
+INATURALIST_ALIVE = {"term_id": 17, "term_value_id": "18"}
+INATURALIST_ANIMALS = {"Animalia", "Mammalia", "Aves", "Reptilia", "Amphibia", "Actinopterygii", "Insecta", "Arachnida", "Mollusca"}
 HUMANS = 43584  # Homo sapiens: nunca fotos de personas
 
 ICONS, OPENVERSE_AUDIO = "icons", "openverse-audio"
@@ -319,23 +326,30 @@ class Banks:
         return [self.mulberry_row(identifier)["picto"]["image_url"]]
 
     # --- iNaturalist (fotografías de seres vivos) ---
+    # Dos clases de identificador: «123» es una observación y «t51737-129658776» una foto de referencia de una especie.
     @staticmethod
-    def inaturalist_photo(row) -> dict | None:
-        """La primera foto con licencia admitida de la observación (cada foto lleva la suya)."""
-        for photo in (row.get("photos") or []) if isinstance(row, dict) else []:
-            if (isinstance(photo, dict) and str(photo.get("license_code") or "").lower() in INATURALIST_LICENSES
-                    and INATURALIST_PHOTO.match(str(photo.get("url") or ""))):
-                return photo
-        return None
+    def inaturalist_free(photo) -> bool:
+        return (isinstance(photo, dict) and str(photo.get("license_code") or "").lower() in INATURALIST_LICENSES
+                and bool(INATURALIST_PHOTO.match(str(photo.get("url") or ""))))
 
-    def inaturalist_credit(self, row: dict) -> str:
-        photo = self.inaturalist_photo(row) or {}
+    def inaturalist_photo(self, row) -> dict | None:
+        """La primera foto con licencia admitida de la observación (cada foto lleva la suya)."""
+        photos = (row.get("photos") or []) if isinstance(row, dict) else []
+        return next((photo for photo in photos if self.inaturalist_free(photo)), None)
+
+    @staticmethod
+    def inaturalist_source(identifier: str) -> str:
+        reference = INATURALIST_REFERENCE.match(identifier)
+        return (f"https://www.inaturalist.org/photos/{reference.group(2)}" if reference
+                else INATURALIST_SOURCE.format(identifier=identifier))
+
+    def inaturalist_credit(self, identifier: str, photo: dict) -> str:
         licence = INATURALIST_LICENSES[str(photo["license_code"]).lower()][0]
         author = re.sub(r"^\(c\)\s*|,\s*(?:some|no) rights reserved.*$", "", plain(photo.get("attribution")), flags=re.I)
         author = "" if author.lower().startswith("no rights") else author
-        return f"{author or 'iNaturalist'} · {licence} · iNaturalist · {INATURALIST_SOURCE.format(identifier=row['id'])}"[:300]
+        return f"{author or 'iNaturalist'} · {licence} · iNaturalist · {self.inaturalist_source(identifier)}"[:300]
 
-    def inaturalist_taxa(self, text: str, lang: str) -> list[int]:
+    def inaturalist_taxa(self, text: str, lang: str) -> list[dict]:
         """Especies cuyo nombre común es la palabra buscada; si no hay, las que la contienen como palabra entera."""
         data = get_json(f"{INATURALIST_API}/taxa/autocomplete", {"q": text, "locale": lang, "per_page": 20, "is_active": "true"})
         preferred, exact, partial, common = [], [], [], False
@@ -344,57 +358,98 @@ class Banks:
                 continue
             names = [fold(str(row.get(key) or "")) for key in ("matched_term", "preferred_common_name", "name")]
             if fold(text) == names[1]:  # el nombre en el idioma pedido; `matched_term` puede ser de cualquier otro
-                preferred.append(row["id"])
+                preferred.append(row)
                 common = common or int(row.get("observations_count") or 0) >= 1000
             elif fold(text) in names:
-                exact.append(row["id"])
+                exact.append(row)
             elif any(re.search(rf"\b{re.escape(fold(text))}\b", name) for name in names):
-                partial.append(row["id"])
+                partial.append(row)
         # Un nombre preferido casi sin observaciones («mariposa») se completa con las demás coincidencias exactas.
         return ((preferred if common else preferred + exact) or partial)[:3]
 
+    def inaturalist_references(self, taxa: list[dict]) -> list[tuple[str, dict, dict]]:
+        """Las dos primeras fotos libres de cada especie, entre las que la comunidad ha elegido para representarla. Las
+        siguientes suelen ser detalles (hojas, huellas, cráneos)."""
+        try:
+            data = get_json(f"{INATURALIST_API_2}/taxa/{','.join(str(taxon['id']) for taxon in taxa)}",
+                            {"fields": INATURALIST_TAXON_FIELDS})
+        except BankError:
+            return []  # solo son un extra: sin ellas quedan las observaciones
+        names = {taxon["id"]: taxon for taxon in taxa}
+        found = []
+        for row in (data.get("results") or []) if isinstance(data, dict) else []:
+            if not isinstance(row, dict) or row.get("id") not in names:
+                continue
+            photos = [entry.get("photo") for entry in row.get("taxon_photos") or [] if isinstance(entry, dict)]
+            free = [photo for photo in photos if self.inaturalist_free(photo) and isinstance(photo.get("id"), int)]
+            found += [(f"t{row['id']}-{photo['id']}", names[row["id"]], photo) for photo in free[:2]]
+        return found
+
+    def inaturalist_observations(self, taxa: list[dict], lang: str, **extra) -> list[tuple[str, dict, dict]]:
+        data = get_json(f"{INATURALIST_API_2}/observations", {
+            "fields": INATURALIST_FIELDS, "taxon_id": ",".join(str(taxon["id"]) for taxon in taxa),
+            "without_taxon_id": HUMANS, "photo_license": ",".join(INATURALIST_LICENSES),
+            "quality_grade": "research,needs_id", "order_by": "votes", "per_page": INATURALIST_RESULTS, "locale": lang, **extra})
+        found = []
+        for row in (data.get("results") or []) if isinstance(data, dict) else []:
+            photo = self.inaturalist_photo(row)
+            if photo is not None and str(row.get("id") or "").isdigit():
+                found.append((str(row["id"]), row.get("taxon") if isinstance(row.get("taxon"), dict) else {}, photo))
+        return found
+
     def search_inaturalist(self, text: str, lang: str) -> dict:
+        """Primero las fotos de referencia, después las plantas con flor o fruto y los animales vivos, y al final el resto.
+        Los votos por sí solos premian lo curioso: un cráneo, o una tomatera que crece en un desagüe."""
         taxa = self.inaturalist_taxa(text, lang)
         if not taxa and lang == "ca":
             taxa = self.inaturalist_taxa(text, "es")
         if not taxa:
             return self.envelope(INATURALIST, [])
-        data = get_json(f"{INATURALIST_API_2}/observations", {
-            "fields": INATURALIST_FIELDS,
-            "taxon_id": ",".join(map(str, taxa)), "without_taxon_id": HUMANS, "photo_license": ",".join(INATURALIST_LICENSES),
-            "quality_grade": "research,needs_id", "order_by": "votes", "per_page": 24, "locale": lang})
-        items = []
-        for row in (data.get("results") or []) if isinstance(data, dict) else []:
-            photo = self.inaturalist_photo(row)
-            if photo is None or not str(row.get("id") or "").isdigit():
+        found = self.inaturalist_references(taxa)
+        kingdom = str(taxa[0].get("iconic_taxon_name") or "")
+        note = INATURALIST_PLANT if kingdom == "Plantae" else INATURALIST_ALIVE if kingdom in INATURALIST_ANIMALS else None
+        if note:
+            found += self.inaturalist_observations(taxa, lang, **note)
+        if len(found) < INATURALIST_RESULTS:
+            found += self.inaturalist_observations(taxa, lang)
+        items, seen = [], set()
+        for identifier, taxon, photo in found:
+            if photo["url"] in seen or len(items) >= INATURALIST_RESULTS:
                 continue
-            taxon = row.get("taxon") if isinstance(row.get("taxon"), dict) else {}
-            kept = {"id": row["id"], "photos": [photo]}  # sin lugar, fecha ni observador
-            self.remember(INATURALIST, str(row["id"]), kept)
+            seen.add(photo["url"])
+            self.remember(INATURALIST, identifier, photo)  # solo la foto: sin lugar, fecha ni observador
             scientific, common = plain(taxon.get("name")), plain(taxon.get("preferred_common_name"))
             licence, licence_url = INATURALIST_LICENSES[str(photo["license_code"]).lower()]
-            items.append(self.item(INATURALIST, row["id"], (common or scientific or text).capitalize(),
+            items.append(self.item(INATURALIST, int(identifier) if identifier.isdigit() else identifier,
+                                   (common or scientific or text).capitalize(),
                                    [value for value in (common, scientific) if value], licence, licence_url,
-                                   INATURALIST_SOURCE.format(identifier=row["id"]), self.inaturalist_credit(kept), "image/jpeg"))
+                                   self.inaturalist_source(identifier), self.inaturalist_credit(identifier, photo), "image/jpeg"))
         return self.envelope(INATURALIST, items)
 
-    def inaturalist_row(self, identifier: str) -> dict:
-        if not identifier.isdigit() or not 0 < int(identifier) <= 100_000_000_000:
+    def inaturalist_lookup(self, identifier: str) -> dict:
+        reference = INATURALIST_REFERENCE.match(identifier)
+        if not reference and not re.fullmatch(r"\d{1,12}", identifier):
             raise BankError(422, "bank_invalid_id")
-        row = self.recall(INATURALIST, identifier)
-        if row is None:
+        photo = self.recall(INATURALIST, identifier)
+        if photo is not None:
+            return photo
+        if reference:
+            taxon, number = int(reference.group(1)), int(reference.group(2))
+            known = self.inaturalist_references([{"id": taxon}]) if taxon != HUMANS else []
+            photo = next((entry for _, _, entry in known if entry["id"] == number), None)
+        else:
             data = get_json(f"{INATURALIST_API_2}/observations/{int(identifier)}", {"fields": INATURALIST_FIELDS})
             found = (data.get("results") or [None])[0] if isinstance(data, dict) else None
-            photo = self.inaturalist_photo(found)
             taxon = (found or {}).get("taxon") or {}
-            if photo is None or HUMANS in (taxon.get("ancestor_ids") or []) or taxon.get("id") == HUMANS:
-                raise BankError(404, "bank_not_found")
-            row = {"id": int(identifier), "photos": [photo]}
-            self.remember(INATURALIST, identifier, row)
-        return row
+            human = HUMANS in (taxon.get("ancestor_ids") or []) or taxon.get("id") == HUMANS
+            photo = None if human else self.inaturalist_photo(found)
+        if photo is None:
+            raise BankError(404, "bank_not_found")
+        self.remember(INATURALIST, identifier, photo)
+        return photo
 
     def inaturalist_urls(self, identifier: str, size: int):
-        base, extension = INATURALIST_PHOTO.match(self.inaturalist_photo(self.inaturalist_row(identifier))["url"]).groups()
+        base, extension = INATURALIST_PHOTO.match(self.inaturalist_lookup(identifier)["url"]).groups()
         return [f"{base}{name}{extension}" for name in (("small",) if size <= 300 else ("large", "medium"))]
 
     # --- Wikimedia Commons ---
@@ -604,7 +659,7 @@ class Banks:
             self.mulberry_row(identifier)
             return MULBERRY_CREDIT
         if provider == INATURALIST:
-            return self.inaturalist_credit(self.inaturalist_row(identifier))
+            return self.inaturalist_credit(identifier, self.inaturalist_lookup(identifier))
         if provider == ICONS:
             match = ICON_ID.match(identifier)
             if not match or match.group("prefix") not in ICON_SETS:

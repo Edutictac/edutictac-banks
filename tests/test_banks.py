@@ -264,3 +264,36 @@ def test_inaturalist_rejects_people_and_unlicensed_photos_by_id(net):
         with pytest.raises(BankError) as error:
             Banks().image("inaturalist", identifier, 500)
         assert error.value.status == status
+
+
+def test_inaturalist_shows_reference_photos_then_annotated_ones_then_the_rest(net):
+    routes, calls = net
+    routes["https://api.inaturalist.org/v1/taxa/autocomplete"] = j({"results": [
+        {"id": 51, "name": "Solanum", "preferred_common_name": "Tomaquera", "observations_count": 5000, "iconic_taxon_name": "Plantae"}]})
+    routes["https://api.inaturalist.org/v2/taxa/51"] = j({"results": [{"id": 51, "taxon_photos": [
+        {"photo": photo("cc-by-nc", 1)}, {"photo": photo("cc-by-sa", 2)}, {"photo": None}, {"photo": photo("cc0", 6)}, {"photo": photo("cc0", 7)}]}]})
+
+    def observations(request):
+        annotated = request.url.params.get("term_id") == "12"
+        return j({"results": [{"id": 90, "photos": [photo("cc0", 3)]}] if annotated else
+                  [{"id": 91, "photos": [photo("cc-by", 4)]}, {"id": 90, "photos": [photo("cc0", 3)]}]})
+    routes["https://api.inaturalist.org/v2/observations?"] = observations
+    items = Banks().search("inaturalist", "tomaquera", "va")["items"]
+    assert [item["id"] for item in items] == ["t51-2", "t51-6", 90, 91]
+    assert items[0]["title"] == "Tomaquera" and items[0]["credit"].endswith("https://www.inaturalist.org/photos/2")
+    routes["https://inaturalist-open-data.s3.amazonaws.com/photos/2/large.jpg"] = httpx.Response(200, content=JPEG)
+    assert Banks().import_asset("inaturalist", "t51-2")[2].startswith("Ana Pi · CC BY-SA 4.0")  # without the search cache
+    for identifier, status in (("t51-1", 404), ("t43584-2", 404), ("t51", 422), ("t51-2/x", 422)):
+        with pytest.raises(BankError) as error:
+            Banks().image("inaturalist", identifier, 500)
+        assert error.value.status == status
+
+
+def test_inaturalist_works_without_reference_photos_and_asks_for_live_animals(net):
+    routes, calls = net
+    routes["https://api.inaturalist.org/v1/taxa/autocomplete"] = j({"results": [
+        {"id": 7, "name": "Canis", "preferred_common_name": "Gos", "observations_count": 5000, "iconic_taxon_name": "Mammalia"}]})
+    routes["https://api.inaturalist.org/v2/taxa/"] = httpx.Response(500)
+    routes["https://api.inaturalist.org/v2/observations?"] = j({"results": [{"id": 5, "photos": [photo("cc0", 5)]}]})
+    assert [item["id"] for item in Banks().search("inaturalist", "gos", "va")["items"]] == [5]
+    assert any(httpx.URL(call).params.get("term_id") == "17" for call in calls)
