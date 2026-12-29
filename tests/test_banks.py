@@ -370,3 +370,16 @@ def test_svg_doctype_is_rejected_wherever_it_is(payload):
     for function in (sanitize_svg, flatten_svg):
         with pytest.raises(BankError):
             function(payload)
+
+
+@pytest.mark.parametrize("value", ["u\\72l(https://evil.test/x)", "\\75rl(https://evil.test/x)", "image-set('https://evil.test/x' 1x)",
+                                   "-webkit-image-set('https://evil.test/x' 1x)", "src('https://evil.test/x')", "var(--x)"])
+def test_svg_css_values_cannot_load_external_resources(value):
+    with pytest.raises(BankError):
+        sanitize_svg(f'<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0" mask="{value}"/></svg>'.encode())
+
+
+def test_svg_keeps_local_references_colours_and_transforms():
+    out = sanitize_svg(b'<svg xmlns="http://www.w3.org/2000/svg"><path id="a (1)" d="M0 0" fill="url(#g)" stroke="rgba(0, 0, 0, .5)" '
+                       b'transform="translate(1 2) rotate(45) skewX(3)"/></svg>')
+    assert b"url(#g)" in out and b"rgba(0, 0, 0, .5)" in out and b"skewX(3)" in out

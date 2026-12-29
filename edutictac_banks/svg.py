@@ -14,6 +14,15 @@ SVG_ATTRS = {"xmlns", "viewBox", "width", "height", "d", "fill", "stroke", "stro
              "offset", "stop-color", "stop-opacity", "gradientUnits", "gradientTransform", "clipPathUnits", "maskUnits",
              "preserveAspectRatio", "color", "role", "aria-hidden", "focusable", "vector-effect"}
 
+# Los atributos de presentación son CSS: `u\72l(...)` o `image-set("...")` también cargan recursos externos.
+FUNCTIONS = {"url", "rgb", "rgba", "hsl", "hsla", "matrix", "translate", "scale", "rotate", "skewx", "skewy"}
+
+
+def function_names(value: str) -> list[str]:
+    """Nombre que precede a cada paréntesis (en tiempo lineal: el valor puede medir 300 KB)."""
+    return [re.split(r"[^\w-]", piece.rstrip())[-1] for piece in value.split("(")[:-1]]
+
+
 CLASS_RULE = re.compile(r"\s*((?:\.[\w-]+\s*,?\s*)+)\{([^{}]*)\}")
 
 
@@ -76,6 +85,8 @@ def sanitize_svg(data: bytes) -> bytes:
             if (name.startswith("{") and local not in ("space",)) or local not in SVG_ATTRS or local.lower().startswith("on"):
                 raise BankError(502, "bank_invalid_image")
             if "javascript:" in lowered or "data:" in lowered or ("url(" in lowered and not re.fullmatch(r"url\(#[\w.-]+\)", value.strip())):
+                raise BankError(502, "bank_invalid_image")
+            if local != "id" and ("\\" in value or any(name not in FUNCTIONS for name in function_names(lowered))):
                 raise BankError(502, "bank_invalid_image")
         if node.text and node.text.strip() and tag not in ("title", "desc"):
             raise BankError(502, "bank_invalid_image")
