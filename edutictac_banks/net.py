@@ -13,6 +13,7 @@ from .errors import BankError
 TIMEOUT = 15  # segons per a connectar i per a cada lectura
 TOTAL_TIMEOUT = 60  # segons per a tota la petició, amb redireccions
 MAX_CONTENT = 4 * 1024 * 1024
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
 USER_AGENT = "Mozilla/5.0 (compatible; EduTicTac-Banks/1.0; +https://edutictac.es)"
 
 
@@ -22,6 +23,17 @@ def http_client() -> httpx.Client:
 
 def resolve(host: str):
     return socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+
+
+def is_public(address: str) -> bool:
+    """`is_global` dona per bones les adreces multicast, les `fec0::/10` i les NAT64 que amaguen una IPv4 interna."""
+    ip = ipaddress.ip_address(address)
+    if ip.version == 6:
+        inner = ip.ipv4_mapped or ip.sixtofour or (ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if ip in NAT64 else None)
+        if inner is None and ip.is_site_local:
+            return False
+        ip = inner or ip
+    return ip.is_global and not ip.is_multicast
 
 
 def check_url(url: str) -> tuple[str, str]:
@@ -35,7 +47,7 @@ def check_url(url: str) -> tuple[str, str]:
     except OSError as exc:
         raise BankError(502, "bank_unavailable") from exc
     try:
-        public = bool(addresses) and all(ipaddress.ip_address(address).is_global for address in addresses)
+        public = bool(addresses) and all(is_public(address) for address in addresses)
     except ValueError as exc:
         raise BankError(502, "bank_unavailable") from exc
     if not public:

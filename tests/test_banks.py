@@ -343,3 +343,19 @@ def test_slow_downloads_have_a_total_deadline(net, monkeypatch):
     with pytest.raises(BankError) as error:
         Banks().image("arasaac", "5", 300)
     assert (error.value.status, error.value.code) == (504, "bank_timeout")
+
+
+@pytest.mark.parametrize("address, public", [
+    ("93.184.216.34", True), ("2606:4700::1", True), ("64:ff9b::5db8:d822", True),
+    ("64:ff9b::7f00:1", False), ("64:ff9b::a00:5", False),  # NAT64 de 127.0.0.1 y 10.0.0.5
+    ("fec0::1", False), ("224.0.0.1", False), ("ff0e::1", False),
+    ("::ffff:127.0.0.1", False), ("2002:a00:5::1", False), ("::1", False), ("fd7a:115c:a1e0::1", False), ("100.64.1.1", False),
+    ("169.254.169.254", False)])
+def test_only_public_addresses(monkeypatch, address, public):
+    from edutictac_banks import check_url
+    monkeypatch.setattr("edutictac_banks.net.resolve", lambda host: [(0, 0, 0, "", (address, 443))])
+    if public:
+        assert check_url("https://cdn.example/x")[1] == address
+    else:
+        with pytest.raises(BankError):
+            check_url("https://cdn.example/x")
