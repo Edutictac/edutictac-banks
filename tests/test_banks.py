@@ -1,3 +1,5 @@
+import gzip
+
 import httpx
 import pytest
 
@@ -306,3 +308,27 @@ def test_inaturalist_works_without_reference_photos_and_asks_for_live_animals(ne
     routes["https://api.inaturalist.org/v2/observations?"] = j({"results": [{"id": 5, "photos": [photo("cc0", 5)]}]})
     assert [item["id"] for item in Banks().search("inaturalist", "gos", "va")["items"]] == [5]
     assert any(httpx.URL(call).params.get("term_id") == "17" for call in calls)
+
+
+class Body(httpx.SyncByteStream):
+    """Cuerpo que llega a trozos, como en una conexión real."""
+
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    def __iter__(self):
+        yield from self.chunks
+
+
+def test_compressed_bodies_are_neither_requested_nor_expanded(net):
+    routes, _ = net
+    asked, bomb = [], gzip.compress(gzip.compress(bytes(8 * 1024 * 1024)))
+
+    def reply(request):
+        asked.append(request.headers["accept-encoding"])
+        return httpx.Response(200, headers={"content-encoding": "gzip, gzip"}, stream=Body([bomb]))
+    routes["https://static.arasaac.org/pictograms/5/5_300.png"] = reply
+    with pytest.raises(BankError) as error:
+        Banks().image("arasaac", "5", 300)
+    # `bank_too_large` significaría que se ha descomprimido entero antes de mirar el tamaño.
+    assert error.value.code == "bank_unavailable" and asked == ["identity"]

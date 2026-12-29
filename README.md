@@ -30,6 +30,7 @@ códigos estables (`bank_unavailable`, `bank_timeout`, `bank_too_large`, `bank_i
   direcciones públicas y redirecciones revalidadas (máx. 3). Los sonidos solo siguen `freesound.org` y `wikimedia.org`.
 - **Anti DNS rebinding:** cada salto resuelve el nombre una vez, exige que todas las respuestas sean públicas y conecta
   a esa IP con `Host` y SNI del nombre (el certificado se verifica contra el nombre).
+- Las respuestas se piden sin comprimir y se rechazan si llegan comprimidas (una bomba gzip se saltaría el límite de tamaño).
 - Firma (PNG, JPEG, WebP; OGG, MP3, WAV) y tamaño comprobados. Los iconos y Mulberry se sirven como **SVG saneado** por lista blanca.
 - iNaturalist: se excluyen las fotos de personas y no se conservan lugar, fecha ni observador (solo la autoría de la foto).
 - Caché en memoria por instancia y limitador de ritmo opcional (`Banks.rate(owner)`).

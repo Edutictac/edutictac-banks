@@ -54,7 +54,7 @@ def safe_get(url: str, *, params: dict | None = None, limit: int | None = None, 
                 host = urlsplit(target).hostname
                 # Connexió a la IP validada; Host i SNI porten el nom, així que el certificat es verifica contra el nom.
                 pinned = httpx.URL(target).copy_with(host=address)
-                with http.stream("GET", pinned, params=params if current == url else None, headers={"Accept": accept, "Host": host},
+                with http.stream("GET", pinned, params=params if current == url else None, headers={"Accept": accept, "Accept-Encoding": "identity", "Host": host},
                                  extensions={"sni_hostname": host}) as response:
                     if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
                         current = str(httpx.URL(target).join(response.headers["location"]))
@@ -62,6 +62,9 @@ def safe_get(url: str, *, params: dict | None = None, limit: int | None = None, 
                     if response.status_code == 404:
                         raise BankError(404, "bank_not_found")
                     if response.status_code >= 400:
+                        raise BankError(502, "bank_unavailable")
+                    # httpx descomprimix cada tros sencer abans que el puguem comptar: 1 KB pot ocupar 1 GB (bomba gzip).
+                    if response.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
                         raise BankError(502, "bank_unavailable")
                     chunks, total = [], 0
                     for chunk in response.iter_bytes():
