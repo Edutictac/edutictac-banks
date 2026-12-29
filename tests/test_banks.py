@@ -403,3 +403,24 @@ def test_deeply_nested_svg_is_a_bank_error():
         with pytest.raises(BankError):
             function(b'<svg xmlns="http://www.w3.org/2000/svg">' + b"<g>" * 5000 + b"</g>" * 5000 + b"</svg>")
     assert sanitize_svg(b'<svg xmlns="http://www.w3.org/2000/svg">' + b"<g>" * 50 + b"</g>" * 50 + b"</svg>")
+
+
+@pytest.mark.parametrize("raw, clean", [
+    ("&lt;img src=x onerror=alert(1)&gt; Anna", "Anna"), ("<a title='<x>'>Anna</a>", "Anna"),
+    ("Anna <img src=x onerror=alert(1) ", "Anna img src=x onerror=alert(1)"), ("&lt;<b>script&gt;Anna", "< script>Anna"),
+    ("Aigua &amp; sal, 1 &lt; 2 > 0, I <3 U", "Aigua & sal, 1 < 2 > 0, I <3 U"), (None, "")])
+def test_plain_text_never_gives_back_tags(raw, clean):
+    from edutictac_banks import plain
+    assert plain(raw) == clean
+
+
+def test_arasaac_keywords_and_licence_versions_are_plain_text(net):
+    routes, _ = net
+    routes["https://api.arasaac.org/api/pictograms/es/search/a"] = j([
+        {"_id": 1, "keywords": [{"keyword": "<img src=x onerror=alert(1)>gat"}], "tags": ["<b>animal</b>"]}])
+    item = Banks().search("arasaac", "a")["items"][0]
+    assert (item["title"], item["keywords"], item["topics"]) == ("gat", ["gat"], ["animal"])
+    routes["https://api.openverse.org/v1/images/?"] = j({"results": [
+        {"id": "11111111-1111-1111-1111-111111111111", "license": "by", "license_version": "<i>4.0</i>", "creator": "Eva"}]})
+    item = Banks().search("openverse", "<b>gat</b>")["items"][0]
+    assert (item["title"], item["license"], item["credit"]) == ("gat", "CC BY 4.0", "Eva · CC BY 4.0")

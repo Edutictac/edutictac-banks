@@ -229,7 +229,7 @@ class Banks:
     # --- helpers d'ítem ---
     def item(self, provider, identifier, title, keywords, license, license_url, source_url, credit, media_type):
         base = f"{self.image_prefix}/{provider}/{identifier}"
-        return {"provider": provider, "id": identifier, "title": str(title)[:200], "keywords": list(keywords)[:8],
+        return {"provider": provider, "id": identifier, "title": plain(title)[:200], "keywords": list(keywords)[:8],
                 "thumbnail_url": base + "/thumbnail", "content_url": base + "/content", "license": license,
                 "license_url": license_url, "source_url": source_url, "credit": str(credit)[:300],
                 "media_type": media_type}
@@ -258,7 +258,7 @@ class Banks:
                 continue
             words = []
             for keyword in row.get("keywords") or []:
-                word = str(keyword.get("keyword", "")).strip() if isinstance(keyword, dict) else ""
+                word = plain(keyword.get("keyword")) if isinstance(keyword, dict) else ""
                 if word and word not in words:
                     words.append(word)
             source = ARASAAC_SOURCE.format(identifier=identifier)
@@ -271,7 +271,7 @@ class Banks:
     def arasaac_topics(row: dict) -> list[str]:
         """Temas del pictograma (en inglés), para distinguir los sentidos de una palabra: «ratón» es `mammal` o `hardware`."""
         found = [value for key in ("categories", "tags") for value in (row.get(key) if isinstance(row.get(key), list) else [])]
-        return list(dict.fromkeys(str(value)[:60] for value in found if isinstance(value, str) and value))[:24]
+        return list(dict.fromkeys(plain(value)[:60] for value in found if isinstance(value, str) and value))[:24]
 
     @staticmethod
     def arasaac_urls(identifier: str, size: int):
@@ -547,7 +547,7 @@ class Banks:
     # --- Openverse ---
     @staticmethod
     def ov_license(row: dict) -> str:
-        code, version = str(row.get("license") or "").strip().lower(), str(row.get("license_version") or "").strip()
+        code, version = str(row.get("license") or "").strip().lower(), plain(row.get("license_version"))
         return "CC0 1.0" if code == "cc0" else (f"CC {code.upper()} {version}".strip() if code else "Licencia Creative Commons")
 
     def search_openverse(self, text: str, lang: str) -> dict:
