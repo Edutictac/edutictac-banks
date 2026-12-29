@@ -36,15 +36,28 @@ def is_public(address: str) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
+def https_host(url) -> str:
+    """Nom del servidor d'una URL https, en minúscules; buit si no ho és o està mal formada."""
+    try:
+        parts = urlsplit(str(url or ""))
+        return (parts.hostname or "").lower() if parts.scheme == "https" else ""
+    except ValueError:
+        return ""
+
+
 def check_url(url: str) -> tuple[str, str]:
     """Accepta només https:443 cap a adreces públiques. Torna (URL, IP fixada): la mateixa resolució es fa servir per
     connectar, de manera que un DNS que canvie de resposta entre la comprovació i la connexió (rebinding) no hi pot fer res."""
-    parts = urlsplit(str(url))
-    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.port not in (None, 443):
+    try:
+        parts = urlsplit(str(url))
+        port = parts.port
+    except ValueError as exc:
+        raise BankError(502, "bank_unavailable") from exc
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or port not in (None, 443):
         raise BankError(502, "bank_unavailable")
     try:
         addresses = [info[4][0] for info in resolve(parts.hostname)]
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:  # UnicodeError: nom que no es pot codificar en IDNA
         raise BankError(502, "bank_unavailable") from exc
     try:
         public = bool(addresses) and all(is_public(address) for address in addresses)
@@ -92,7 +105,7 @@ def safe_get(url: str, *, params: dict | None = None, limit: int | None = None, 
             raise BankError(502, "bank_unavailable")
     except httpx.TimeoutException as exc:
         raise BankError(504, "bank_timeout") from exc
-    except httpx.RequestError as exc:
+    except (httpx.RequestError, httpx.InvalidURL, UnicodeError) as exc:
         raise BankError(502, "bank_unavailable") from exc
 
 
@@ -100,5 +113,5 @@ def get_json(url: str, params: dict | None = None):
     _, body = safe_get(url, params=params, limit=2 * 1024 * 1024, accept="application/json")
     try:
         return json.loads(body)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise BankError(502, "bank_unavailable") from exc

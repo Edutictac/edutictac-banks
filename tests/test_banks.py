@@ -436,3 +436,31 @@ def test_links_of_results_are_only_web_addresses(net):
     good = "http://museu.example/obra?id=1&l'any"
     routes["https://api.openverse.org/v1/images/?"] = j({"results": [{**row, "foreign_landing_url": good}]})
     assert Banks().search("openverse", "a")["items"][0]["source_url"] == good
+
+
+@pytest.mark.parametrize("location", ["https://cdn.example:99999/x", "https://[mal", "https://" + "a" * 70 + ".example/x", "https://ñ.example/x"])
+def test_malformed_redirects_are_bank_errors(net, monkeypatch, location):
+    import socket
+    routes, _ = net
+    monkeypatch.setattr("edutictac_banks.net.resolve", lambda host: host.encode("idna") and socket.getaddrinfo(testing.PUBLIC_IP, 443))
+    routes["https://static.arasaac.org/pictograms/5/5_300.png"] = httpx.Response(302, headers={"location": location.encode()})
+    with pytest.raises(BankError):
+        Banks().image("arasaac", "5", 300)
+
+
+def test_malformed_provider_data_is_a_bank_error_or_is_skipped(net):
+    routes, _ = net
+    routes["https://api.arasaac.org/"] = httpx.Response(200, content=b"[" * 100_000)
+    with pytest.raises(BankError):
+        Banks().search("arasaac", "sol")
+    routes["https://api.openverse.org/v1/audio/?"] = j({"results": [
+        {"id": "55555555-5555-5555-5555-555555555555", "license": "by", "source": "freesound", "filetype": "ogg", "url": "https://[mal"}]})
+    assert Banks().search("openverse-audio", "plof")["items"] == []
+
+
+@pytest.mark.parametrize("provider", ["arasaac", "mulberry", "wikimedia", "met"])
+@pytest.mark.parametrize("identifier", ["²", "9" * 5000, "0", "-1", "", "7\n"])
+def test_numeric_identifiers(net, provider, identifier):
+    with pytest.raises(BankError) as error:
+        Banks().image(provider, identifier, 300)
+    assert (error.value.status, error.value.code) == (422, "bank_invalid_id")

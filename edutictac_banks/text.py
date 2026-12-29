@@ -15,6 +15,14 @@ def plain(value) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def numeric_id(identifier: str, maximum: int = 10 ** 12) -> int:
+    """Identificador numérico del cliente. `isdigit` no basta: acepta «²», que `int` rechaza con una excepción."""
+    from .errors import BankError
+    if not re.fullmatch(r"[0-9]{1,15}", identifier) or not 0 < int(identifier) <= maximum:
+        raise BankError(422, "bank_invalid_id")
+    return int(identifier)
+
+
 def web_url(value, default: str) -> str:
     """El enlace si es http(s) y cabe en un atributo HTML; si no (`javascript:`…), `default`."""
     text = str(value or "").strip()

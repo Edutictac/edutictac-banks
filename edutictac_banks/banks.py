@@ -7,13 +7,13 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from .errors import BankError
-from .net import MAX_CONTENT, get_json, safe_get
+from .net import MAX_CONTENT, get_json, https_host, safe_get
 from .sniff import image_type, sniff_sound
 from .svg import MAX_SVG, flatten_svg, sanitize_svg
-from .text import NON_FREE, UUID, clean_query, fold, language, plain, web_url
+from .text import NON_FREE, UUID, clean_query, fold, language, numeric_id, plain, web_url
 
 ARASAAC, WIKIMEDIA, MET, OPENVERSE = "arasaac", "wikimedia", "met", "openverse"
 MAX_RESULTS = 40
@@ -136,9 +136,8 @@ def english_terms(query: str) -> list[str]:
 
 
 def sound_host_ok(url) -> bool:
-    parts = urlsplit(str(url or ""))
-    host = (parts.hostname or "").lower()
-    return parts.scheme == "https" and any(host == name or host.endswith("." + name) for name in SOUND_HOSTS)
+    host = https_host(url)
+    return any(host == name or host.endswith("." + name) for name in SOUND_HOSTS)
 
 
 class Banks:
@@ -276,15 +275,13 @@ class Banks:
 
     @staticmethod
     def arasaac_urls(identifier: str, size: int):
-        if not identifier.isdigit() or not 0 < int(identifier) <= 10_000_000:
-            raise BankError(422, "bank_invalid_id")
-        yield f"{ARASAAC_STATIC}/{int(identifier)}/{int(identifier)}_{300 if size <= 300 else 500}.png"
+        number = numeric_id(identifier, 10_000_000)
+        yield f"{ARASAAC_STATIC}/{number}/{number}_{300 if size <= 300 else 500}.png"
 
     # --- Mulberry (Global Symbols) ---
     @staticmethod
     def symbols_host_ok(url) -> bool:
-        parts = urlsplit(str(url or ""))
-        return parts.scheme == "https" and (parts.hostname or "").lower() == "globalsymbols.com"
+        return https_host(url) == "globalsymbols.com"
 
     def mulberry_usable(self, row) -> bool:
         picto = row.get("picto") if isinstance(row, dict) else None
@@ -320,11 +317,10 @@ class Banks:
         return self.envelope(MULBERRY, items)
 
     def mulberry_row(self, identifier: str) -> dict:
-        if not identifier.isdigit() or not 0 < int(identifier) <= 100_000_000:
-            raise BankError(422, "bank_invalid_id")
+        number = numeric_id(identifier, 100_000_000)
         row = self.recall(MULBERRY, identifier)
         if row is None:
-            row = get_json(f"{SYMBOLS_API}/{int(identifier)}")
+            row = get_json(f"{SYMBOLS_API}/{number}")
             if not self.mulberry_usable(row):
                 raise BankError(404, "bank_not_found")
             self.remember(MULBERRY, identifier, row)
@@ -493,11 +489,10 @@ class Banks:
         return self.envelope(WIKIMEDIA, items)
 
     def wikimedia_urls(self, identifier: str, size: int):
-        if not identifier.isdigit():
-            raise BankError(422, "bank_invalid_id")
+        number = numeric_id(identifier)
         info = self.recall(WIKIMEDIA, identifier)
         if info is None:
-            data = self.wikimedia_info({"action": "query", "format": "json", "pageids": int(identifier), "prop": "imageinfo",
+            data = self.wikimedia_info({"action": "query", "format": "json", "pageids": number, "prop": "imageinfo",
                                         "iiprop": "url|mime|size|extmetadata", "iiurlwidth": 500})
             pages = (data.get("query") or {}).get("pages") or {}
             info = ((pages.get(identifier) or next(iter(pages.values()), {})).get("imageinfo") or [{}])[0]
@@ -510,12 +505,11 @@ class Banks:
 
     # --- The Met ---
     def met_object(self, identifier: str) -> dict:
-        if not identifier.isdigit():
-            raise BankError(422, "bank_invalid_id")
+        number = numeric_id(identifier)
         cached = self.recall(MET, identifier)
         if cached is not None:
             return cached
-        obj = get_json(f"{MET_API}/objects/{int(identifier)}")
+        obj = get_json(f"{MET_API}/objects/{number}")
         if not isinstance(obj, dict) or not obj.get("objectID") or not obj.get("isPublicDomain"):
             raise BankError(404, "bank_not_found")
         self.remember(MET, identifier, obj)
@@ -660,9 +654,7 @@ class Banks:
         """Crédito de un recurso. Las búsquedas dejan los metadatos en caché; si faltan, se piden al proveedor."""
         identifier = str(identifier)
         if provider == ARASAAC:
-            if not identifier.isdigit() or not 0 < int(identifier) <= 10_000_000:
-                raise BankError(422, "bank_invalid_id")
-            return f"{ARASAAC_CREDIT} · {ARASAAC_SOURCE.format(identifier=int(identifier))}"[:300]
+            return f"{ARASAAC_CREDIT} · {ARASAAC_SOURCE.format(identifier=numeric_id(identifier, 10_000_000))}"[:300]
         if provider == MULBERRY:
             self.mulberry_row(identifier)
             return MULBERRY_CREDIT
