@@ -395,3 +395,11 @@ def test_svg_class_rules_are_read_in_linear_time():
     out = flatten_svg(b'<svg xmlns="http://www.w3.org/2000/svg"><style> .a , .b{fill:#fff;stroke:#000}\n.c{fill:red} </style>'
                       b'<path class="b"/><path class="c"/></svg>')
     assert out.count(b'fill="#fff" stroke="#000"') == 1 and out.count(b'fill="red"') == 1
+
+
+def test_deeply_nested_svg_is_a_bank_error():
+    from edutictac_banks.svg import flatten_svg
+    for function in (sanitize_svg, flatten_svg):
+        with pytest.raises(BankError):
+            function(b'<svg xmlns="http://www.w3.org/2000/svg">' + b"<g>" * 5000 + b"</g>" * 5000 + b"</svg>")
+    assert sanitize_svg(b'<svg xmlns="http://www.w3.org/2000/svg">' + b"<g>" * 50 + b"</g>" * 50 + b"</svg>")

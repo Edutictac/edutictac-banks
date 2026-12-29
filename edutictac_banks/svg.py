@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 from .errors import BankError
 
 MAX_SVG = 300 * 1024
+MAX_DEPTH = 100  # el saneado y la escritura son recursivos
 SVG_NS = "http://www.w3.org/2000/svg"
 SVG_TAGS = {"svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "defs", "clipPath", "mask",
             "linearGradient", "radialGradient", "stop", "title", "desc"}
@@ -44,9 +45,15 @@ class NoDoctype(ET.TreeBuilder):
 
 def parse_svg(data: bytes) -> ET.Element:
     try:
-        return ET.fromstring(data, parser=ET.XMLParser(target=NoDoctype()))
+        root = ET.fromstring(data, parser=ET.XMLParser(target=NoDoctype()))
     except (ET.ParseError, ValueError, LookupError) as exc:  # ValueError y LookupError: codificación no admitida
         raise BankError(502, "bank_invalid_image") from exc
+    level, depth = [root], 0
+    while level:
+        level, depth = [child for node in level for child in node], depth + 1
+        if depth > MAX_DEPTH:
+            raise BankError(502, "bank_invalid_image")
+    return root
 
 
 def flatten_svg(data: bytes) -> bytes:
