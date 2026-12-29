@@ -13,7 +13,7 @@ from .errors import BankError
 from .net import MAX_CONTENT, get_json, safe_get
 from .sniff import image_type, sniff_sound
 from .svg import MAX_SVG, flatten_svg, sanitize_svg
-from .text import NON_FREE, UUID, clean_query, fold, language, plain
+from .text import NON_FREE, UUID, clean_query, fold, language, plain, web_url
 
 ARASAAC, WIKIMEDIA, MET, OPENVERSE = "arasaac", "wikimedia", "met", "openverse"
 MAX_RESULTS = 40
@@ -229,9 +229,10 @@ class Banks:
     # --- helpers d'ítem ---
     def item(self, provider, identifier, title, keywords, license, license_url, source_url, credit, media_type):
         base = f"{self.image_prefix}/{provider}/{identifier}"
+        home = next(entry["license_url"] for entry in PROVIDERS if entry["id"] == provider)
         return {"provider": provider, "id": identifier, "title": plain(title)[:200], "keywords": list(keywords)[:8],
                 "thumbnail_url": base + "/thumbnail", "content_url": base + "/content", "license": license,
-                "license_url": license_url, "source_url": source_url, "credit": str(credit)[:300],
+                "license_url": web_url(license_url, home), "source_url": web_url(source_url, home), "credit": str(credit)[:300],
                 "media_type": media_type}
 
     @staticmethod

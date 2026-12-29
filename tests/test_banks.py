@@ -424,3 +424,15 @@ def test_arasaac_keywords_and_licence_versions_are_plain_text(net):
         {"id": "11111111-1111-1111-1111-111111111111", "license": "by", "license_version": "<i>4.0</i>", "creator": "Eva"}]})
     item = Banks().search("openverse", "<b>gat</b>")["items"][0]
     assert (item["title"], item["license"], item["credit"]) == ("gat", "CC BY 4.0", "Eva · CC BY 4.0")
+
+
+def test_links_of_results_are_only_web_addresses(net):
+    routes, _ = net
+    row = {"id": "11111111-1111-1111-1111-111111111111", "license": "by"}
+    for bad in ("javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,x", 'https://a.test/"onclick="x', "//a.test", None):
+        routes["https://api.openverse.org/v1/images/?"] = j({"results": [{**row, "foreign_landing_url": bad, "license_url": bad}]})
+        item = Banks().search("openverse", "a")["items"][0]
+        assert item["source_url"] == item["license_url"] == "https://openverse.org"
+    good = "http://museu.example/obra?id=1&l'any"
+    routes["https://api.openverse.org/v1/images/?"] = j({"results": [{**row, "foreign_landing_url": good}]})
+    assert Banks().search("openverse", "a")["items"][0]["source_url"] == good

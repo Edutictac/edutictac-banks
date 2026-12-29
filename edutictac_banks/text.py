@@ -15,6 +15,12 @@ def plain(value) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def web_url(value, default: str) -> str:
+    """El enlace si es http(s) y cabe en un atributo HTML; si no (`javascript:`…), `default`."""
+    text = str(value or "").strip()
+    return text if re.fullmatch(r"https?://[^\s\"<>]+", text, re.I) else default
+
+
 def fold(text: str) -> str:
     """Minúsculas sin tildes ni espacios repetidos (para comparar palabras en castellano y valenciano)."""
     base = unicodedata.normalize("NFKD", (text or "").strip().lower())
