@@ -486,3 +486,14 @@ def test_expired_download_stops_at_headers_even_without_a_body(net, monkeypatch,
         network.safe_get("https://cdn.example/start")
     assert (error.value.status, error.value.code) == (504, "bank_timeout")
     assert calls == ["https://cdn.example/start"]
+
+
+@pytest.mark.parametrize("title", ["1 &lt; 2 &gt; 0", "1 < 2 > 0", "1 &lt; 2 > 0"])
+def test_search_and_import_decode_titles_once(net, title):
+    routes, _ = net
+    identifier = "11111111-1111-1111-1111-111111111111"
+    routes["https://api.openverse.org/v1/images/?"] = j({"results": [
+        {"id": identifier, "license": "by", "title": title}]})
+    banks = Banks()
+    item = banks.search("openverse", "mates")["items"][0]
+    assert item["title"] == banks.title_of("openverse", identifier) == "1 < 2 > 0"

@@ -10,7 +10,7 @@ NON_FREE = re.compile(r"(?<![A-Za-z])(?:nc|nd)(?![A-Za-z])|non[- ]?commercial|no
 def plain(value) -> str:
     """Texto sin etiquetas HTML ni entidades, con espacios normalizados. Las etiquetas escapadas (`&lt;img …&gt;`) vuelven
     a serlo al quitar las entidades, así que se quitan después; de una sin cerrar solo se quita el `<`."""
-    text = html.unescape(re.sub(r"<[^<>]+>", " ", str(value or "")))
+    text = html.unescape(re.sub(r"<[a-z/!?][^<>]*>", " ", str(value or ""), flags=re.I))
     text = re.sub(r"<(?=[a-z/!?])", "", re.sub(r"</?[a-z!?][^<>]*>", " ", text, flags=re.I), flags=re.I)
     return re.sub(r"\s+", " ", text).strip()
 

@@ -229,7 +229,7 @@ class Banks:
     def item(self, provider, identifier, title, keywords, license, license_url, source_url, credit, media_type):
         base = f"{self.image_prefix}/{provider}/{identifier}"
         home = next(entry["license_url"] for entry in PROVIDERS if entry["id"] == provider)
-        return {"provider": provider, "id": identifier, "title": plain(title)[:200], "keywords": list(keywords)[:8],
+        return {"provider": provider, "id": identifier, "title": str(title)[:200], "keywords": list(keywords)[:8],
                 "thumbnail_url": base + "/thumbnail", "content_url": base + "/content", "license": license,
                 "license_url": web_url(license_url, home), "source_url": web_url(source_url, home), "credit": str(credit)[:300],
                 "media_type": media_type}
@@ -262,7 +262,7 @@ class Banks:
                 if word and word not in words:
                     words.append(word)
             source = ARASAAC_SOURCE.format(identifier=identifier)
-            item = self.item(ARASAAC, identifier, words[0] if words else text, words, ARASAAC_LICENSE,
+            item = self.item(ARASAAC, identifier, words[0] if words else plain(text), words, ARASAAC_LICENSE,
                              ARASAAC_LICENSE_URL, source, f"{ARASAAC_CREDIT} · {source}", "image/png")
             items.append({**item, "topics": self.arasaac_topics(row)})
         return self.envelope(ARASAAC, items)
@@ -300,9 +300,9 @@ class Banks:
 
         def collect(word: str, code: str) -> None:
             for row in self.mulberry_labels(word, code):
-                title = re.sub(r"\s*,\s*(?:a|para|to)$", "", plain(row.get("text")), flags=re.I) or text
+                title = re.sub(r"\s*,\s*(?:a|para|to)$", "", plain(row.get("text")), flags=re.I) or plain(text)
                 if re.search(rf"\b{re.escape(fold(word))}", fold(title)):  # «gos» no es «fuegos»
-                    found.setdefault(row["picto"]["id"], (row, text.capitalize() if fold(title) == fold(word) else title))
+                    found.setdefault(row["picto"]["id"], (row, plain(text).capitalize() if fold(title) == fold(word) else title))
 
         collect(text, "eng" if lang == "en" else "spa")
         if not found and lang != "en" and fold(text) in icon_terms():
@@ -425,7 +425,7 @@ class Banks:
             scientific, common = plain(taxon.get("name")), plain(taxon.get("preferred_common_name"))
             licence, licence_url = INATURALIST_LICENSES[str(photo["license_code"]).lower()]
             items.append(self.item(INATURALIST, int(identifier) if identifier.isdigit() else identifier,
-                                   (common or scientific or text).capitalize(),
+                                   (common or scientific or plain(text)).capitalize(),
                                    [value for value in (common, scientific) if value], licence, licence_url,
                                    self.inaturalist_source(identifier), self.inaturalist_credit(identifier, photo), "image/jpeg"))
         return self.envelope(INATURALIST, items)
@@ -480,7 +480,7 @@ class Banks:
             licence = self.wiki_meta(info, "LicenseShortName") or "Licencia libre"
             if NON_FREE.search(licence):
                 continue
-            title = plain(page.get("title") or text).removeprefix("File:") or text
+            title = plain(page.get("title")).removeprefix("File:") or plain(text)
             self.remember(WIKIMEDIA, str(pageid), info)
             artist = self.wiki_meta(info, "Artist") or "Wikimedia Commons"
             items.append(self.item(
@@ -566,7 +566,7 @@ class Banks:
                 name = plain(tag.get("name")) if isinstance(tag, dict) else ""
                 if name and name not in tags:
                     tags.append(name)
-            items.append(self.item(OPENVERSE, identifier, plain(row.get("title")) or text, tags, licence,
+            items.append(self.item(OPENVERSE, identifier, plain(row.get("title")) or plain(text), tags, licence,
                                    str(row.get("license_url") or "https://openverse.org"),
                                    str(row.get("foreign_landing_url") or row.get("detail_url") or "https://openverse.org"),
                                    credit, "image/jpeg"))
