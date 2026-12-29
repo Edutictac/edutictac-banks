@@ -359,3 +359,14 @@ def test_only_public_addresses(monkeypatch, address, public):
     else:
         with pytest.raises(BankError):
             check_url("https://cdn.example/x")
+
+
+@pytest.mark.parametrize("payload", [
+    b"<!--" + b"a" * 5000 + b'--><!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg"><title>&x;</title></svg>',
+    '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg"/>'.encode("utf-16"),
+], ids=["after-long-comment", "utf-16"])
+def test_svg_doctype_is_rejected_wherever_it_is(payload):
+    from edutictac_banks.svg import flatten_svg
+    for function in (sanitize_svg, flatten_svg):
+        with pytest.raises(BankError):
+            function(payload)

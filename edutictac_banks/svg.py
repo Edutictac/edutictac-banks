@@ -17,15 +17,26 @@ SVG_ATTRS = {"xmlns", "viewBox", "width", "height", "d", "fill", "stroke", "stro
 CLASS_RULE = re.compile(r"\s*((?:\.[\w-]+\s*,?\s*)+)\{([^{}]*)\}")
 
 
+class NoDoctype(ET.TreeBuilder):
+    """El propio analizador avisa del DOCTYPE, esté donde esté y en cualquier codificación: sin él no hay entidades."""
+
+    def doctype(self, name, pubid, system):
+        raise BankError(502, "bank_invalid_image")
+
+
+def parse_svg(data: bytes) -> ET.Element:
+    try:
+        return ET.fromstring(data, parser=ET.XMLParser(target=NoDoctype()))
+    except (ET.ParseError, ValueError, LookupError) as exc:  # ValueError y LookupError: codificación no admitida
+        raise BankError(502, "bank_invalid_image") from exc
+
+
 def flatten_svg(data: bytes) -> bytes:
     """Convierte las reglas CSS por clase (`.st0{fill:#fff}`) en atributos y quita `class` y `overflow`, que el saneado
     no admite. Solo prepara la entrada: el resultado debe pasar siempre por `sanitize_svg`."""
     if len(data) > MAX_SVG or b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         raise BankError(502, "bank_invalid_image")
-    try:
-        root = ET.fromstring(data)
-    except ET.ParseError as exc:
-        raise BankError(502, "bank_invalid_image") from exc
+    root = parse_svg(data)
     rules: list[tuple[set[str], dict[str, str]]] = []
     for parent in list(root.iter()):
         for child in list(parent):
@@ -51,10 +62,7 @@ def sanitize_svg(data: bytes) -> bytes:
     """SVG de llista blanca: només formes i degradats, sense scripts, estils, enllaços ni referències externes."""
     if len(data) > MAX_SVG or b"<!" in data.replace(b"<!--", b"")[:4096] or b"<?xml-stylesheet" in data:
         raise BankError(502, "bank_invalid_image")
-    try:
-        root = ET.fromstring(data)
-    except ET.ParseError as exc:
-        raise BankError(502, "bank_invalid_image") from exc
+    root = parse_svg(data)
 
     def clean(node, top=False):
         tag = node.tag.split("}", 1)[-1] if isinstance(node.tag, str) else ""
