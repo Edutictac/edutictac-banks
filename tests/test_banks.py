@@ -397,6 +397,18 @@ def test_svg_class_rules_are_read_in_linear_time():
     assert out.count(b'fill="#fff" stroke="#000"') == 1 and out.count(b'fill="red"') == 1
 
 
+def test_mulberry_limits_css_work_across_style_blocks():
+    from edutictac_banks.svg import flatten_svg
+
+    style = b"<style>" + b".a{fill:red}" * 500 + b"</style>"
+    start = b'<svg xmlns="http://www.w3.org/2000/svg">' + style * 2
+    path = b'<path class="a"/>'
+    assert flatten_svg(start + path * 1000 + b"</svg>").count(b'fill="red"') == 1000
+    with pytest.raises(BankError) as error:
+        flatten_svg(start + path * 1001 + b"</svg>")
+    assert (error.value.status, error.value.code) == (502, "bank_invalid_image")
+
+
 def test_deeply_nested_svg_is_a_bank_error():
     from edutictac_banks.svg import flatten_svg
     for function in (sanitize_svg, flatten_svg):

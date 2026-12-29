@@ -6,6 +6,7 @@ from .errors import BankError
 
 MAX_SVG = 300 * 1024
 MAX_DEPTH = 100  # el saneado y la escritura son recursivos
+MAX_CSS_CHECKS = 1_000_000  # reglas por nodos con clase, entre todas las hojas de estilo
 SVG_NS = "http://www.w3.org/2000/svg"
 SVG_TAGS = {"svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "defs", "clipPath", "mask",
             "linearGradient", "radialGradient", "stop", "title", "desc"}
@@ -70,9 +71,13 @@ def flatten_svg(data: bytes) -> bytes:
                     values = dict(part.split(":", 1) for part in body.split(";") if ":" in part)
                     rules.append((set(re.findall(r"[\w-]+", names)), {k.strip(): v.strip() for k, v in values.items()}))
                 parent.remove(child)
+    if rules and len(rules) * sum("class" in node.attrib for node in root.iter()) > MAX_CSS_CHECKS:
+        raise BankError(502, "bank_invalid_image")
     for node in root.iter():
         classes = set((node.attrib.pop("class", "") or "").split())
         node.attrib.pop("overflow", None)
+        if not classes:
+            continue
         for names, values in rules:
             if names & classes:
                 node.attrib.update(values)
