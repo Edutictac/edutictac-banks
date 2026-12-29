@@ -23,7 +23,16 @@ def function_names(value: str) -> list[str]:
     return [re.split(r"[^\w-]", piece.rstrip())[-1] for piece in value.split("(")[:-1]]
 
 
-CLASS_RULE = re.compile(r"\s*((?:\.[\w-]+\s*,?\s*)+)\{([^{}]*)\}")
+CLASS_NAMES = re.compile(r"\s*+(?:\.[\w-]++\s*+,?\s*+)++")  # cuantificadores posesivos: sin retroceso exponencial
+
+
+def class_rules(css: str) -> list[tuple[str, str]]:
+    """Pares (selectores, declaraciones) de una hoja que solo tiene reglas por clase; cualquier otra cosa es un error."""
+    *blocks, rest = css.split("}")
+    parts = [block.split("{") for block in blocks]
+    if rest.strip() or any(len(part) != 2 or not CLASS_NAMES.fullmatch(part[0]) for part in parts):
+        raise BankError(502, "bank_invalid_image")  # reglas que no sabemos traducir
+    return [(names, body) for names, body in parts]
 
 
 class NoDoctype(ET.TreeBuilder):
@@ -50,10 +59,7 @@ def flatten_svg(data: bytes) -> bytes:
     for parent in list(root.iter()):
         for child in list(parent):
             if child.tag == f"{{{SVG_NS}}}style":
-                css = child.text or ""
-                if CLASS_RULE.sub("", css).strip():
-                    raise BankError(502, "bank_invalid_image")  # reglas que no sabemos traducir
-                for names, body in CLASS_RULE.findall(css):
+                for names, body in class_rules(child.text or ""):
                     values = dict(part.split(":", 1) for part in body.split(";") if ":" in part)
                     rules.append((set(re.findall(r"[\w-]+", names)), {k.strip(): v.strip() for k, v in values.items()}))
                 parent.remove(child)

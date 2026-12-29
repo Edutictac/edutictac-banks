@@ -383,3 +383,15 @@ def test_svg_keeps_local_references_colours_and_transforms():
     out = sanitize_svg(b'<svg xmlns="http://www.w3.org/2000/svg"><path id="a (1)" d="M0 0" fill="url(#g)" stroke="rgba(0, 0, 0, .5)" '
                        b'transform="translate(1 2) rotate(45) skewX(3)"/></svg>')
     assert b"url(#g)" in out and b"rgba(0, 0, 0, .5)" in out and b"skewX(3)" in out
+
+
+def test_svg_class_rules_are_read_in_linear_time():
+    import time
+    from edutictac_banks.svg import flatten_svg
+    start = time.monotonic()
+    with pytest.raises(BankError):  # sin `{`: con la expresión anterior, cada `.a` triplicaba el tiempo
+        flatten_svg(b'<svg xmlns="http://www.w3.org/2000/svg"><style>' + b".a  " * 13 + b"</style></svg>")
+    assert time.monotonic() - start < 0.2
+    out = flatten_svg(b'<svg xmlns="http://www.w3.org/2000/svg"><style> .a , .b{fill:#fff;stroke:#000}\n.c{fill:red} </style>'
+                      b'<path class="b"/><path class="c"/></svg>')
+    assert out.count(b'fill="#fff" stroke="#000"') == 1 and out.count(b'fill="red"') == 1
