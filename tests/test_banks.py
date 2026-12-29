@@ -332,3 +332,14 @@ def test_compressed_bodies_are_neither_requested_nor_expanded(net):
         Banks().image("arasaac", "5", 300)
     # `bank_too_large` significaría que se ha descomprimido entero antes de mirar el tamaño.
     assert error.value.code == "bank_unavailable" and asked == ["identity"]
+
+
+def test_slow_downloads_have_a_total_deadline(net, monkeypatch):
+    import edutictac_banks.net as network
+    routes, _ = net
+    clock = iter(range(0, 100_000, 10))  # cada mirada al reloj, 10 s: ninguna lectura llega al límite por sí sola
+    monkeypatch.setattr(network, "time", type("Clock", (), {"monotonic": staticmethod(lambda: next(clock))}), raising=False)
+    routes["https://static.arasaac.org/pictograms/5/5_300.png"] = lambda request: httpx.Response(200, stream=Body([PNG] + [b"0"] * 50))
+    with pytest.raises(BankError) as error:
+        Banks().image("arasaac", "5", 300)
+    assert (error.value.status, error.value.code) == (504, "bank_timeout")

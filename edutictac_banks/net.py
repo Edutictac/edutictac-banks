@@ -3,13 +3,15 @@
 import ipaddress
 import json
 import socket
+import time
 from urllib.parse import urlsplit
 
 import httpx
 
 from .errors import BankError
 
-TIMEOUT = 15
+TIMEOUT = 15  # segons per a connectar i per a cada lectura
+TOTAL_TIMEOUT = 60  # segons per a tota la petició, amb redireccions
 MAX_CONTENT = 4 * 1024 * 1024
 USER_AGENT = "Mozilla/5.0 (compatible; EduTicTac-Banks/1.0; +https://edutictac.es)"
 
@@ -44,7 +46,7 @@ def check_url(url: str) -> tuple[str, str]:
 def safe_get(url: str, *, params: dict | None = None, limit: int | None = None, accept: str = "*/*", allow=None) -> tuple[httpx.Response, bytes]:
     """GET amb redireccions manuals (màx. 3), cada salt revalidat i connectat a la IP ja comprovada.
     Torna la resposta i el cos (limitat)."""
-    current = url
+    current, deadline = url, time.monotonic() + TOTAL_TIMEOUT
     try:
         with http_client() as http:
             for _hop in range(4):
@@ -68,6 +70,8 @@ def safe_get(url: str, *, params: dict | None = None, limit: int | None = None, 
                         raise BankError(502, "bank_unavailable")
                     chunks, total = [], 0
                     for chunk in response.iter_bytes():
+                        if time.monotonic() > deadline:  # un servidor que degota bytes no esgota mai TIMEOUT
+                            raise BankError(504, "bank_timeout")
                         total += len(chunk)
                         if total > (limit if limit is not None else MAX_CONTENT):
                             raise BankError(413, "bank_too_large")
