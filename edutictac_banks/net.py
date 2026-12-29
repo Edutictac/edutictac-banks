@@ -72,10 +72,17 @@ def safe_get(url: str, *, params: dict | None = None, limit: int | None = None, 
     """GET amb redireccions manuals (màx. 3), cada salt revalidat i connectat a la IP ja comprovada.
     Torna la resposta i el cos (limitat)."""
     current, deadline = url, time.monotonic() + TOTAL_TIMEOUT
+
+    def check_deadline():
+        if time.monotonic() >= deadline:
+            raise BankError(504, "bank_timeout")
+
     try:
         with http_client() as http:
             for _hop in range(4):
+                check_deadline()
                 target, address = check_url(current)
+                check_deadline()
                 if allow is not None and not allow(target):
                     raise BankError(502, "bank_unavailable")
                 host = urlsplit(target).hostname
@@ -83,6 +90,7 @@ def safe_get(url: str, *, params: dict | None = None, limit: int | None = None, 
                 pinned = httpx.URL(target).copy_with(host=address)
                 with http.stream("GET", pinned, params=params if current == url else None, headers={"Accept": accept, "Accept-Encoding": "identity", "Host": host},
                                  extensions={"sni_hostname": host}) as response:
+                    check_deadline()
                     if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
                         current = str(httpx.URL(target).join(response.headers["location"]))
                         continue
@@ -95,12 +103,12 @@ def safe_get(url: str, *, params: dict | None = None, limit: int | None = None, 
                         raise BankError(502, "bank_unavailable")
                     chunks, total = [], 0
                     for chunk in response.iter_bytes():
-                        if time.monotonic() > deadline:  # un servidor que degota bytes no esgota mai TIMEOUT
-                            raise BankError(504, "bank_timeout")
+                        check_deadline()
                         total += len(chunk)
                         if total > (limit if limit is not None else MAX_CONTENT):
                             raise BankError(413, "bank_too_large")
                         chunks.append(chunk)
+                    check_deadline()
                     return response, b"".join(chunks)
             raise BankError(502, "bank_unavailable")
     except httpx.TimeoutException as exc:

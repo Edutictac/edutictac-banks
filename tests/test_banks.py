@@ -464,3 +464,25 @@ def test_numeric_identifiers(net, provider, identifier):
     with pytest.raises(BankError) as error:
         Banks().image(provider, identifier, 300)
     assert (error.value.status, error.value.code) == (422, "bank_invalid_id")
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+def test_expired_download_stops_at_headers_even_without_a_body(net, monkeypatch, redirect):
+    import edutictac_banks.net as network
+
+    routes, calls = net
+    now = 0
+    monkeypatch.setattr(network, "time", type("Clock", (), {"monotonic": staticmethod(lambda: now)}))
+
+    def reply(request):
+        nonlocal now
+        now = network.TOTAL_TIMEOUT + 1
+        if redirect:
+            return httpx.Response(302, headers={"location": "/next"})
+        return httpx.Response(200, stream=Body([]))
+
+    routes["https://cdn.example/start"] = reply
+    with pytest.raises(BankError) as error:
+        network.safe_get("https://cdn.example/start")
+    assert (error.value.status, error.value.code) == (504, "bank_timeout")
+    assert calls == ["https://cdn.example/start"]
