@@ -597,7 +597,8 @@ class Banks:
         for identifier in merged[:24]:
             prefix, name = ICON_ID.match(identifier).group("prefix", "name")
             label, author, licence, licence_url = ICON_SETS[prefix]
-            items.append(self.item(ICONS, identifier, name.replace("-", " ").capitalize(), words, licence, licence_url,
+            items.append(self.item(ICONS, identifier, name.replace("-", " ").capitalize(), [plain(word) for word in words],
+                                   licence, licence_url,
                                    f"https://icon-sets.iconify.design/{prefix}/{name}/",
                                    f"{label} · {author} · {licence} · Iconify", self.icon_media_type))
         return self.envelope(ICONS, items)

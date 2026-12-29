@@ -497,3 +497,10 @@ def test_search_and_import_decode_titles_once(net, title):
     banks = Banks()
     item = banks.search("openverse", "mates")["items"][0]
     assert item["title"] == banks.title_of("openverse", identifier) == "1 < 2 > 0"
+
+
+def test_icon_keywords_are_plain_text_even_for_unknown_terms(net):
+    routes, _ = net
+    routes["https://api.iconify.design/search"] = j({"icons": ["tabler:sun"]})
+    item = Banks().search("icons", "<b>sol</b>")["items"][0]
+    assert item["keywords"] == ["sol"]
