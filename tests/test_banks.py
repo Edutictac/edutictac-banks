@@ -516,3 +516,12 @@ def test_icon_keywords_are_plain_text_even_for_unknown_terms(net):
     routes["https://api.iconify.design/search"] = j({"icons": ["tabler:sun"]})
     item = Banks().search("icons", "<b>sol</b>")["items"][0]
     assert item["keywords"] == ["sol"]
+
+
+def test_mulberry_limits_css_declarations_as_well_as_rules():
+    from edutictac_banks.svg import flatten_svg
+
+    body = b"".join(b"--a%d:1;" % number for number in range(2000))
+    with pytest.raises(BankError) as error:
+        flatten_svg(b'<svg xmlns="http://www.w3.org/2000/svg"><style>.a{' + body + b"}</style>" + b'<g class="a"/>' * 3000 + b"</svg>")
+    assert (error.value.status, error.value.code) == (502, "bank_invalid_image")
